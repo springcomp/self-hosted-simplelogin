@@ -19,7 +19,8 @@ services:
     ## (e.g. bumping SL_VERSION) would change this container's config and
     ## make `docker compose up` recreate the database on each upgrade.
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
+      ## fixed: postfix/templates/pgsql-*.cf.tpl and DB_URI in .env use it too
+      POSTGRES_DB: simplelogin
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     healthcheck:
@@ -39,7 +40,9 @@ services:
 
   migration:
     <<: *sl-defaults
-    command: ["alembic", "upgrade", "head"]
+    ## "heads" (plural) also works when a fork adds migrations of its own
+    ## that form a second alembic head; with a single head it equals "head"
+    command: ["alembic", "upgrade", "heads"]
     container_name: sl-migration
     depends_on:
       postgres:
