@@ -20,7 +20,14 @@ services:
   postgres:
     image: postgres:17.7
     container_name: sl-db
-    env_file: .env
+    ## Only what postgres needs. With `env_file: .env`, every change to .env
+    ## (e.g. bumping SL_VERSION) would change this container's config and
+    ## make `docker compose up` recreate the database on each upgrade.
+    environment:
+      ## fixed: postfix/templates/pgsql-*.cf.tpl and DB_URI in .env use it too
+      POSTGRES_DB: simplelogin
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     healthcheck:
       test:
         [
@@ -38,7 +45,9 @@ services:
 
   migration:
     <<: *sl-defaults
-    command: ["alembic", "upgrade", "head"]
+    ## "heads" (plural) also works when a fork adds migrations of its own
+    ## that form a second alembic head; with a single head it equals "head"
+    command: ["alembic", "upgrade", "heads"]
     container_name: sl-migration
     depends_on:
       postgres:
@@ -96,6 +105,10 @@ services:
       - internal
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
     labels:
@@ -136,6 +149,10 @@ services:
     container_name: sl-email
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
       postfix:
@@ -147,6 +164,10 @@ services:
     container_name: sl-job-runner
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
       email:

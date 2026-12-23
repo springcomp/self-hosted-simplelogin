@@ -55,7 +55,14 @@ services:
       - '10.0.0.53'
     networks:
       - internal
-    env_file: .env
+    ## Only what docker-entrypoint.sh reads (see there). With `env_file: .env`,
+    ## every change to .env (e.g. bumping SL_VERSION) would recreate postfix.
+    environment:
+      DOMAIN: ${DOMAIN}
+      SUBDOMAIN: ${SUBDOMAIN:-app}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SPAMHAUS_DQS_KEY: ${SPAMHAUS_DQS_KEY:-}
     ports:
       ## IPv4 only: the internal network is IPv4-only (see mynetworks)
       - '0.0.0.0:25:25'
@@ -74,6 +81,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+        ## stop postfix before postgres gets recreated, start it again afterwards
+        restart: true
       traefik-certificate-exporter:
         condition: service_healthy
     labels:
