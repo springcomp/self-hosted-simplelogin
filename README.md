@@ -9,6 +9,8 @@ This is a self-hosted docker-compose configuration for [SimpleLogin](https://sim
 
 - a Linux server (either a VM or dedicated server). This doc shows the setup for Ubuntu 18.04 LTS but the steps could be adapted for other popular Linux distributions. As most of components run as Docker container and Docker can be a bit heavy, having at least 2 GB of RAM is recommended. The server needs to have the port 25 (email), 80, 443 (for the webapp), 22 (so you can ssh into it) open.
 
+- Docker with Docker Compose v2.24 or newer (the compose files use `include`, `depends_on.restart` and optional `env_file` entries).
+
 - a domain for which you can config the DNS. It could be a sub-domain. In the rest of the doc, let's say it's `mydomain.com` for the email and `app.mydomain.com` for SimpleLogin webapp. Please make sure to replace these values by your domain name and subdomain name whenever they appear in the doc. A trick we use is to download this README file on your computer and replace all `mydomain.com` and `app.mydomain.com` occurrences by your domain.
 
 Except for the DNS setup that is usually done on your domain registrar interface, all the below steps are to be done on your server. The commands are to run with `bash` (or any bash-compatible shell like `zsh`) being the shell. If you use other shells like `fish`, please make sure to adapt the commands.
@@ -81,6 +83,7 @@ Run SimpleLogin from Docker containers:
 
 1. Clone this repository in `/opt/simplelogin`
 1. Copy `.env.example` to `.env` and set appropriate values.
+   (With Portainer, enter these values as the stack's environment variables instead: Portainer stores them in `stack.env`, which the compose files load as well. Use either `.env` or `stack.env`, not both: `${...}` references in the compose files and in `DB_URI` are resolved from `.env` and the environment only.)
 
     - set the `DOMAIN` variable to your domain.
     - set the `SUBDOMAIN` variable to your domain. The default value is `app`.
@@ -110,14 +113,17 @@ You may want to setup [Certificate Authority Authorization (CAA)](https://github
 
 If all the above steps are successful, open <https://app.mydomain.com/> and create your first account!
 
-By default, new accounts are not premium so don't have unlimited aliases. To make your account premium,
-please go to the database, table "users" and set "lifetime" column to "1" or "TRUE":
+By default, new accounts are not premium so don't have unlimited aliases. To make your account premium and admin,
+go to the database, table "users" and set "lifetime" and "is_admin" columns to "TRUE":
 
 ```bash
 docker compose exec -it postgres psql -U myuser simplelogin
-> UPDATE users SET lifetime = TRUE;
+> UPDATE users SET lifetime = TRUE, is_admin = TRUE WHERE lower(email) = lower('admin@mydomain.com');
+> ALTER TABLE users ALTER COLUMN lifetime SET DEFAULT true;
 > \q
 ```
+
+The `UPDATE` should report `UPDATE 1`. If it reports `UPDATE 0`, the account has not been registered yet or the email address is wrong.
 
 Once you've created all your desired login accounts, add these lines to `.env` to disable further registrations:
 

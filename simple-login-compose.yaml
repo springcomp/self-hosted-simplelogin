@@ -1,21 +1,42 @@
 x-sl-defaults: &sl-defaults
   image: simplelogin/$SL_IMAGE:$SL_VERSION
-  env_file: .env
+  ## Both optional, use one of them: `.env` for a CLI deployment, `stack.env`
+  ## is where Portainer writes the stack's environment variables (Portainer
+  ## also sets them for `${...}` interpolation, which only reads `.env` and the
+  ## process environment, never stack.env). Don't keep both with different
+  ## values. (Long syntax with `required` needs Compose >= v2.24.)
+  env_file:
+    - path: .env
+      required: false
+    - path: stack.env
+      required: false
+  ## Paths inside the container - not meant to be end-user configurable
+  ## (we control the whole image/volume layout), so these are fixed here
+  ## rather than left for .env to set. Overrides any stale value a .env
+  ## might still carry from before this change.
+  environment:
+    DKIM_PRIVATE_KEY_PATH: /sl/dkim/dkim.key
+    GNUPGHOME: /sl/pgp
+    TEMP_DIR: /sl/tmp
+    SAVE_UNSENT_DIR: /sl/unsent
   volumes:
-    - ./pgp:/sl/pgp
-    - ./upload:/code/static/upload
-    - ./dkim.key:/dkim.key
+    - sldata:/sl
+    - upload:/code/static/upload
   networks:
     - internal
 
 services:
-  ## SIMPLE LOGIN
-  ## ============
-
   postgres:
     image: postgres:17.7
     container_name: sl-db
-    env_file: .env
+    ## Only what postgres needs. With `env_file: .env`, every change to .env
+    ## (e.g. bumping SL_VERSION) would change this container's config and
+    ## make `docker compose up` recreate the database on each upgrade.
+    environment:
+      ## fixed: postfix/templates/pgsql-*.cf.tpl and DB_URI in .env use it too
+      POSTGRES_DB: simplelogin
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     healthcheck:
       test:
         [
@@ -28,12 +49,14 @@ services:
     networks:
       - internal
     volumes:
-      - ./db:/var/lib/postgresql/data
+      - db:/var/lib/postgresql/data
     restart: unless-stopped
 
   migration:
     <<: *sl-defaults
-    command: ["alembic", "upgrade", "head"]
+    ## "heads" (plural) also works when a fork adds migrations of its own
+    ## that form a second alembic head; with a single head it equals "head"
+    command: ["alembic", "upgrade", "heads"]
     container_name: sl-migration
     depends_on:
       postgres:
@@ -41,8 +64,27 @@ services:
 
   init:
     <<: *sl-defaults
-    command: ["python", "init_app.py"]
     container_name: sl-init
+    ## Ensures the sldata volume has the directory structure the app needs,
+    ## and generates a DKIM key if none exists yet - runs on every start,
+    ## but only ever acts once (mkdir -p and the missing-key check are both
+    ## no-ops after the first successful run). This also covers the case
+    ## where migrate-volumes-compose.yaml (which does the same mkdir -p, to
+    ## have somewhere to copy pre-existing bind-mounted data into) has been
+    ## commented out after migration, or was never used at all.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        mkdir -p /sl/pgp /sl/dkim /sl/tmp /sl/unsent
+        if [ ! -s "$$DKIM_PRIVATE_KEY_PATH" ]; then
+          echo "[dkim-init] No key at $$DKIM_PRIVATE_KEY_PATH — generating 1024-bit RSA key..."
+          openssl genrsa -out "$$DKIM_PRIVATE_KEY_PATH" 1024
+        fi
+        chmod 600 "$$DKIM_PRIVATE_KEY_PATH" 2>/dev/null || true
+        exec python init_app.py
     depends_on:
       migration:
         condition: service_completed_successfully
@@ -50,11 +92,32 @@ services:
   app:
     <<: *sl-defaults
     container_name: sl-app
+    ## Prints the DKIM public key on every start, for convenience when
+    ## setting up the DNS TXT record. No set -eu here: by the time this
+    ## container starts, `init` above has already guaranteed a valid key
+    ## exists, and the openssl pipe below wouldn't propagate a failure from
+    ## its first stage anyway (no pipefail in /bin/sh), so -e would only
+    ## look like protection without actually providing any.
+    ##
+    ## --timeout 45 (not the Dockerfile default of 15): a fix from an
+    ## earlier deployment that never made it back into the app repo.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        PUB="$(openssl rsa -in "$$DKIM_PRIVATE_KEY_PATH" -pubout -outform DER 2>/dev/null | openssl base64 -A)"
+        echo "[dkim-init] DKIM public key (p=) — add this to your DNS TXT record:"
+        echo "v=DKIM1; k=rsa; p=$$PUB"
+        exec gunicorn wsgi:app -b 0.0.0.0:7777 -w 2 --timeout 45
     networks:
       - traefik
       - internal
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
     labels:
@@ -95,6 +158,10 @@ services:
     container_name: sl-email
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
       postfix:
@@ -106,7 +173,16 @@ services:
     container_name: sl-job-runner
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
       email:
         condition: service_started
+
+volumes:
+  db:
+  sldata:
+  upload:

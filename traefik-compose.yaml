@@ -38,7 +38,12 @@ services:
       ## load plugin to support static response on "mta-sts" subdomain
       - --experimental.plugins.staticresponse.moduleName=github.com/jdel/staticresponse
       - --experimental.plugins.staticresponse.version=v0.0.1
-    env_file: .env
+    ## optional `.env` (CLI) and `stack.env` (Portainer), see simple-login-compose.yaml
+    env_file:
+      - path: .env
+        required: false
+      - path: stack.env
+        required: false
     ports:
       - "80:80"
       - "443:443"

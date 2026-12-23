@@ -1,4 +1,5 @@
 .env
+stack.env
 
 db/
 pgp/

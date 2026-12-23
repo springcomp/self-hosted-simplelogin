@@ -7,16 +7,41 @@ services:
     user: "0:0"
     cap_add:
       - NET_BIND_SERVICE
+    tmpfs:
+      - /config
     networks:
       internal:
         ipv4_address: 10.0.0.53
-    volumes:
-      - ./unbound/conf.d/:/config/:ro
     restart: unless-stopped
+    ## Listener config is written at container start, so this has no host-
+    ## file dependency at all.
+    ## Picked up via the image's own `include: /config/*.conf`, additively
+    ## alongside its default listener on 5053 - so the image's built-in
+    ## healthcheck (which probes 5053) is unaffected.
+    ##
+    ## the upstream maintainer deliberately configured:
+    ## - module-config trims the cachedb module the image loads by default
+    ##   (unused without a configured cache backend)
+    ## - root-hints pins the image's own dns-root-hints package file, which
+    ##   the image refreshes monthly via its own cron
+    ##   (/etc/periodic/monthly/dns-root-hints) - the compiled-in fallback
+    ##   Unbound would otherwise use only updates when the image itself does
     entrypoint:
       - /bin/sh
       - -ec
       - |
+        cat > /config/unbound.conf <<'EOF'
+        server:
+          identity: "DNS"
+          interface: 0.0.0.0@53
+          log-queries: ${LOG_DNS_QUERIES:-no}
+          verbosity: 1
+          infra-cache-max-rtt: 1000
+          tcp-auth-query-timeout: 1000
+          discard-timeout: 0
+          module-config: "validator iterator"
+          root-hints: "/usr/share/dns-root-hints/named.root"
+        EOF
         unbound-anchor -a /var/run/unbound/root.key || true
         exec su -s /bin/sh unbound -c "sh /entrypoint.sh"
 
@@ -30,9 +55,16 @@ services:
       - '10.0.0.53'
     networks:
       - internal
-    env_file: .env
+    ## Only what docker-entrypoint.sh reads (see there). With `env_file: .env`,
+    ## every change to .env (e.g. bumping SL_VERSION) would recreate postfix.
+    environment:
+      DOMAIN: ${DOMAIN}
+      SUBDOMAIN: ${SUBDOMAIN:-app}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SPAMHAUS_DQS_KEY: ${SPAMHAUS_DQS_KEY:-}
     ports:
-      # IPv4 only: the internal network is IPv4-only (see mynetworks)
+      ## IPv4 only: the internal network is IPv4-only (see mynetworks)
       - '0.0.0.0:25:25'
     volumes:
       - certs:/certs:ro
@@ -49,6 +81,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+        ## stop postfix before postgres gets recreated, start it again afterwards
+        restart: true
       traefik-certificate-exporter:
         condition: service_healthy
     labels:
@@ -57,12 +91,15 @@ services:
   traefik-certificate-exporter:
     image: ravensorb/traefik-certificate-exporter:0.3.1
     container_name: cert-exporter
+    restart: unless-stopped
     environment:
       - TRAEFIK_CERTIFICATE_EXPORTER_SETTINGS_FLAT=true
       - TRAEFIK_CERTIFICATE_EXPORTER_SETTINGS_RESTARTCONTAINERS=true
       - TRAEFIK_CERTIFICATE_EXPORTER_SETTINGS_RUNATSTART=true
       - TRAEFIK_CERTIFICATE_EXPORTER_SETTINGS_RESOLVERINPATHNAME=false
       - TRAEFIK_CERTIFICATE_EXPORTER_SETTINGS_DOMAINS_INCLUDE=${DOMAIN},${SUBDOMAIN:-app}.${DOMAIN}
+    tmpfs:
+      - /config
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik-acme:/data:ro
