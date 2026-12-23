@@ -15,7 +15,13 @@ services:
   postgres:
     image: postgres:17.7
     container_name: sl-db
-    env_file: .env
+    ## Only what postgres needs. With `env_file: .env`, every change to .env
+    ## (e.g. bumping SL_VERSION) would change this container's config and
+    ## make `docker compose up` recreate the database on each upgrade.
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     healthcheck:
       test:
         [
@@ -55,6 +61,10 @@ services:
       - internal
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
     labels:
@@ -95,6 +105,10 @@ services:
     container_name: sl-email
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
       postfix:
@@ -106,6 +120,10 @@ services:
     container_name: sl-job-runner
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
+        ## stop this service before postgres gets recreated, start it again afterwards
+        restart: true
       init:
         condition: service_completed_successfully
       email:
