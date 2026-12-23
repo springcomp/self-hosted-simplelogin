@@ -1,6 +1,15 @@
 x-sl-defaults: &sl-defaults
   image: simplelogin/$SL_IMAGE:$SL_VERSION
-  env_file: .env
+  ## Both optional, use one of them: `.env` for a CLI deployment, `stack.env`
+  ## is where Portainer writes the stack's environment variables (Portainer
+  ## also sets them for `${...}` interpolation, which only reads `.env` and the
+  ## process environment, never stack.env). Don't keep both with different
+  ## values. (Long syntax with `required` needs Compose >= v2.24.)
+  env_file:
+    - path: .env
+      required: false
+    - path: stack.env
+      required: false
   ## Paths inside the container - not meant to be end-user configurable
   ## (we control the whole image/volume layout), so these are fixed here
   ## rather than left for .env to set. Overrides any stale value a .env

@@ -9,7 +9,7 @@ This is a self-hosted docker-compose configuration for [SimpleLogin](https://sim
 
 - a Linux server (either a VM or dedicated server). This doc shows the setup for Ubuntu 18.04 LTS but the steps could be adapted for other popular Linux distributions. As most of components run as Docker container and Docker can be a bit heavy, having at least 2 GB of RAM is recommended. The server needs to have the port 25 (email), 80, 443 (for the webapp), 22 (so you can ssh into it) open.
 
-- Docker with Docker Compose v2.20 or newer (the compose files use `include` and `depends_on.restart`).
+- Docker with Docker Compose v2.24 or newer (the compose files use `include`, `depends_on.restart` and optional `env_file` entries).
 
 - a domain for which you can config the DNS. It could be a sub-domain. In the rest of the doc, let's say it's `mydomain.com` for the email and `app.mydomain.com` for SimpleLogin webapp. Please make sure to replace these values by your domain name and subdomain name whenever they appear in the doc. A trick we use is to download this README file on your computer and replace all `mydomain.com` and `app.mydomain.com` occurrences by your domain.
 
@@ -83,6 +83,7 @@ Run SimpleLogin from Docker containers:
 
 1. Clone this repository in `/opt/simplelogin`
 1. Copy `.env.example` to `.env` and set appropriate values.
+   (With Portainer, enter these values as the stack's environment variables instead: Portainer stores them in `stack.env`, which the compose files load as well. Use either `.env` or `stack.env`, not both: `${...}` references in the compose files and in `DB_URI` are resolved from `.env` and the environment only.)
 
     - set the `DOMAIN` variable to your domain.
     - set the `SUBDOMAIN` variable to your domain. The default value is `app`.
